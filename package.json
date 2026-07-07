@@ -1,0 +1,35 @@
+{
+  "name": "user-authentication",
+  "version": "1.0.0",
+  "description": "To make it easy for you to get started with GitLab, here's a list of recommended next steps.",
+  "main": "./index.js",
+  "scripts": {
+    "start": "node ./src/index.js",
+    "dev": "nodemon ./src/index.js",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "format": "prettier --ignore-path .gitignore \"./**/*.+(ts|js|tsx|jsx)\" --write",
+    "lint": "eslint --ignore-path .gitignore . --ext .js --ext .jsx --ext .ts --ext .tsx --ext .gql --ext .graphql"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git@git.chalmers.se:courses/dit355/dit356-2022/t-6/user-authentication.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcrypt": "^5.1.0",
+    "dotenv": "^16.0.3",
+    "email-validator": "^2.0.4",
+    "eslint": "^8.29.0",
+    "jsonwebtoken": "^8.5.1",
+    "mongoose": "^6.8.0",
+    "mqtt": "^4.3.7",
+    "nodemailer": "^6.8.0",
+    "nodemon": "^2.0.20",
+    "opossum": "^7.0.1",
+    "paho-mqtt": "^1.1.0",
+    "prettier": "^2.8.0",
+    "randomstring": "^1.2.3"
+  }
+}

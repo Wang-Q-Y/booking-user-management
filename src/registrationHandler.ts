@@ -1,21 +1,28 @@
-const { generateUniqueUserId } = require('./helpers/generateId');
-const { getUserInfo } = require('./helpers/getUserInfo');
-const { findUserByEmail } = require('./helpers/findUser');
-const { signJWT } = require('./helpers/JWTHandler');
+import bcrypt from 'bcrypt';
+import validator from 'email-validator';
+import { MqttClient } from 'mqtt';
+import { findUserByEmail } from './helpers/findUser';
+import { generateUniqueUserId } from './helpers/generateId';
+import { getUserInfo } from './helpers/getUserInfo';
+import { signJWT } from './helpers/JWTHandler';
+import Dentist from './models/dentist';
+import User from './models/user';
+import { RegistrationPayload } from './types/user';
 
 const registerErrorTopic = 'dentistimo/register/error';
 const sendDentistTopic = 'dentistimo/add-dentist';
 const registerUserTopic = 'dentistimo/register/user';
 const registerDentistTopic = 'dentistimo/register/dentist';
 
-const validator = require('email-validator');
-const bcrypt = require('bcrypt');
-
-async function registerUser(client, topic, payload) {
+export async function registerUser(
+    client: MqttClient,
+    topic: string,
+    payload: Buffer
+): Promise<void> {
     try {
-        // Parse the payload and extract the user information
-        const userInfo = getUserInfo(payload);
+        const userInfo = getUserInfo<RegistrationPayload>(payload);
         if (!userInfo) throw new Error('Invalid JSON');
+
         const {
             firstName,
             lastName,
@@ -24,62 +31,55 @@ async function registerUser(client, topic, payload) {
             passwordCheck,
             requestId,
         } = userInfo;
-        let officeId;
+        let officeId: number | undefined;
 
-        // If the topic is registerDentistTopic, extract the officeId field from the payload
         if (topic === registerDentistTopic) {
             officeId = userInfo.officeId;
 
-            // Validate the officeId field
             if (!officeId) {
                 const error = new Error('Office is required');
-                client.publish(
-                    `${registerErrorTopic}/${requestId}`,
-                    error.message
-                );
+                client.publish(`${registerErrorTopic}/${requestId}`, error.message);
                 throw error;
             }
         }
 
-        // Validate the rest of the input fields
         if (!firstName || !lastName || !email || !password || !passwordCheck) {
             const error = new Error('All fields are required');
             client.publish(`${registerErrorTopic}/${requestId}`, error.message);
             throw error;
         }
+
         if (!validator.validate(email)) {
             const error = new Error('Invalid email address');
             client.publish(`${registerErrorTopic}/${requestId}`, error.message);
             throw error;
         }
+
         if (password !== passwordCheck) {
             const error = new Error('Passwords do not match');
             client.publish(`${registerErrorTopic}/${requestId}`, error.message);
             throw error;
         }
+
         if (password.length < 8) {
-            const error = new Error(
-                'Password must be longer than 8 characters long'
-            );
+            const error = new Error('Password must be longer than 8 characters long');
             client.publish(`${registerErrorTopic}/${requestId}`, error.message);
             throw error;
         }
 
-        // Check if email is already registered
-        let existingUser = await findUserByEmail(topic, email);
+        const existingUser = await findUserByEmail(topic, email);
         if (existingUser) {
             const error = new Error('Email is already in use');
             client.publish(`${registerErrorTopic}/${requestId}`, error.message);
             throw error;
         }
 
-        // Hash password and create new user
         const salt = await bcrypt.genSalt();
         const passwordHash = await bcrypt.hash(password, salt);
-        let newUser;
-        if (topic == registerDentistTopic) {
-            let dentistId = await generateUniqueUserId(10, true);
-            newUser = new Dentist({
+
+        if (topic === registerDentistTopic) {
+            const dentistId = await generateUniqueUserId(10, true);
+            const newUser = new Dentist({
                 dentistId,
                 firstName,
                 lastName,
@@ -87,25 +87,11 @@ async function registerUser(client, topic, payload) {
                 password: passwordHash,
                 officeId,
             });
-        } else {
-            let userId = await generateUniqueUserId(10, false);
-            newUser = new User({
-                userId,
-                firstName,
-                lastName,
-                email,
-                password: passwordHash,
-            });
-        }
+            const savedUser = await newUser.save();
+            const token = await signJWT(newUser.toObject(), topic);
 
-        const savedUser = await newUser.save();
-
-        let token = await signJWT(newUser, topic);
-
-        // Publish success or error message
-        if (topic == registerDentistTopic) {
             client.publish(
-                `${sendDentistTopic}`,
+                sendDentistTopic,
                 JSON.stringify({
                     officeId: savedUser.officeId,
                     dentistId: savedUser.dentistId,
@@ -123,6 +109,17 @@ async function registerUser(client, topic, payload) {
                 })
             );
         } else {
+            const userId = await generateUniqueUserId(10, false);
+            const newUser = new User({
+                userId,
+                firstName,
+                lastName,
+                email,
+                password: passwordHash,
+            });
+            const savedUser = await newUser.save();
+            const token = await signJWT(newUser.toObject(), topic);
+
             client.publish(
                 `${registerUserTopic}/${requestId}`,
                 JSON.stringify({
@@ -135,8 +132,9 @@ async function registerUser(client, topic, payload) {
             );
         }
     } catch (error) {
-        console.error('[register error]', error.message);
+        console.error(
+            '[register error]',
+            error instanceof Error ? error.message : error
+        );
     }
 }
-
-module.exports = { registerUser };

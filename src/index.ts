@@ -1,15 +1,14 @@
-require('dotenv').config();
-const mqtt = require('mqtt');
-const mongoose = require('mongoose');
-const nodemailer = require('nodemailer');
-const opossum = require('opossum');
-const { registerUser } = require('./registrationHandler');
-const { login } = require('./loginHandler');
-const { modifyUser } = require('./modifyUserHandler');
-const { resetPassword, sendEmailCode } = require('./resetPasswordHandler');
-const { handleVerifyIdTokenRequest } = require('./helpers/JWTHandler');
+import 'dotenv/config';
+import mongoose from 'mongoose';
+import mqtt from 'mqtt';
+import nodemailer from 'nodemailer';
+import CircuitBreaker from 'opossum';
+import { handleVerifyIdTokenRequest } from './helpers/JWTHandler';
+import { login } from './loginHandler';
+import { modifyUser } from './modifyUserHandler';
+import { registerUser } from './registrationHandler';
+import { resetPassword, sendEmailCode } from './resetPasswordHandler';
 
-// Topics
 const registerUserTopic = 'dentistimo/register/user';
 const registerDentistTopic = 'dentistimo/register/dentist';
 const loginUserTopic = 'dentistimo/login/user';
@@ -21,7 +20,6 @@ const sendEmailCodeDentistTopic = 'dentistimo/send-email-code/dentist';
 const sendEmailCodeUserTopic = 'dentistimo/send-email-code/user';
 const authenticationTopic = 'dentistimo/authentication';
 
-// Mailer
 const transporter = nodemailer.createTransport({
     host: process.env.EMAIL_HOST,
     port: 465,
@@ -32,18 +30,19 @@ const transporter = nodemailer.createTransport({
     },
 });
 
-// Mongo setup
 const mongoURI = process.env.MONGODB_URI;
-mongoose.connect(
-    mongoURI,
-    { useNewUrlParser: true, useUnifiedTopology: true },
-    function (err) {
-        if (err) {
-            console.error(`Failed to connect to MongoDB with URI: ${mongoURI}`);
-            console.error(err.stack);
-            process.exit(1);
-        }
+if (!mongoURI) {
+    throw new Error('MONGODB_URI is not defined');
+}
+
+mongoose.connect(mongoURI).then(
+    () => {
         console.log(`Connected to MongoDB with URI: ${mongoURI}`);
+    },
+    (error: Error) => {
+        console.error(`Failed to connect to MongoDB with URI: ${mongoURI}`);
+        console.error(error.stack);
+        process.exit(1);
     }
 );
 
@@ -57,12 +56,12 @@ const client = mqtt.connect(connectUrl, {
     connectTimeout: 4000,
     reconnectPeriod: 1000,
     qos: 2,
-});
+} as mqtt.IClientOptions);
 
-const circuitBreaker = new opossum(handleRequest, {
-    errorThresholdPercentage: 75, // When 75% or more of requests fail, the circuit will open
-    resetTimeout: 30000, // The circuit will automatically close after 30 seconds
-    timeout: 7500, // The function will timeout after 7.5 seconds
+const circuitBreaker = new CircuitBreaker(handleRequest, {
+    errorThresholdPercentage: 75, // The circuit opens when at least 75% of requests fail.
+    resetTimeout: 30000, // The circuit attempts to close again after 30 seconds.
+    timeout: 7500, // The request times out after 7.5 seconds.
 });
 
 client.on('connect', async () => {
@@ -79,21 +78,20 @@ client.on('connect', async () => {
         authenticationTopic,
     ];
 
-    // Use a map function to create an array of Promises, one for each topic
-    const subscriptions = topics.map((topic) => {
-        return new Promise((resolve, reject) => {
-            client.subscribe(topic, { qos: 2 }, (error) => {
-                if (error) {
-                    reject(error);
-                } else {
-                    console.log(`Subscribed to topic '${topic}'`);
-                    resolve();
-                }
-            });
-        });
-    });
+    const subscriptions = topics.map(
+        (topic) =>
+            new Promise<void>((resolve, reject) => {
+                client.subscribe(topic, { qos: 2 }, (error) => {
+                    if (error) {
+                        reject(error);
+                    } else {
+                        console.log(`Subscribed to topic '${topic}'`);
+                        resolve();
+                    }
+                });
+            })
+    );
 
-    // Wait for all of the subscriptions to complete
     await Promise.all(subscriptions);
     console.log('MQTT connected');
 });
@@ -114,9 +112,10 @@ client.on('message', async (topic, payload) => {
     await circuitBreaker.fire(topic, payload);
 });
 
-async function handleRequest(topic, payload) {
+async function handleRequest(topic: string, payload: Buffer): Promise<void> {
     console.log(topic);
     console.log(payload.toString());
+
     switch (topic) {
         case registerDentistTopic:
         case registerUserTopic:
@@ -124,21 +123,21 @@ async function handleRequest(topic, payload) {
             break;
         case loginDentistTopic:
         case loginUserTopic:
-            login(client, topic, payload);
+            void login(client, topic, payload);
             break;
         case modifyUserTopic:
-            modifyUser(client, topic, payload);
+            void modifyUser(client, topic, payload);
             break;
         case resetPasswordDentistTopic:
         case resetPasswordUserTopic:
-            resetPassword(client, topic, payload);
+            void resetPassword(client, topic, payload);
             break;
         case sendEmailCodeUserTopic:
         case sendEmailCodeDentistTopic:
-            sendEmailCode(client, transporter, topic, payload);
+            void sendEmailCode(client, transporter, topic, payload);
             break;
         case authenticationTopic:
-            handleVerifyIdTokenRequest(topic, payload, client);
+            void handleVerifyIdTokenRequest(topic, payload, client);
             break;
         default:
             console.log('Undefined topic');
